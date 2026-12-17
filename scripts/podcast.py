@@ -17,7 +17,7 @@ Deve ser executado por agendador (cron semanal via GitHub Actions).
 Variáveis usadas:
   NEXT_PUBLIC_SUPABASE_URL + (SUPABASE_SERVICE_ROLE_KEY ou NEXT_PUBLIC_SUPABASE_ANON_KEY)
   LLM_API_KEY                  (chave da Groq — mesma chave do site)
-  PODCAST_LLM_MODEL            (padrão: qwen/qwen3.6-27b)
+  PODCAST_LLM_MODEL            (padrão: openai/gpt-oss-120b)
   PODCAST_VOICE                (voz edge-tts PT-BR; padrão: pt-BR-FranciscaNeural)
   PODCAST_DAYS                 (janela de dias; padrão: 7)
 
@@ -34,6 +34,7 @@ import datetime as dt
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import requests
@@ -156,11 +157,14 @@ def _tts_em_mp3(roteiro: str, voz: str) -> bytes:
     """Gera o áudio do roteiro em MP3 via edge-tts (TTS PT-BR gratuito)."""
     import edge_tts
 
-    communicate = edge_tts.Communicate(roteiro, voice=voz)
+    # 7.4.x inclui token Sec-MS-GEC v2 e retry de conexão (o 7.2.8 recebia 403).
+    communicate = edge_tts.Communicate(roteiro, voice=voz, max_retries=3, retry_delay=2)
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
         asyncio.run(communicate.save(tmp.name))
         dados = Path(tmp.name).read_bytes()
     Path(tmp.name).unlink(missing_ok=True)
+    if not dados:
+        raise RuntimeError("edge-tts retornou áudio vazio")
     return dados
 
 
@@ -270,27 +274,53 @@ def _registrar_episodio(client, titulo: str, descricao: str, roteiro: str,
 
 def _episodio_da_semana_ja_existe(client, titulo: str) -> bool:
     """Evita duplicar o episódio se o cron rodar mais de uma vez na mesma semana."""
-    resp = (
+    query = (
         client.table("podcast_episodios")
         .select("id")
         .eq("titulo", titulo)
         .limit(1)
-        .execute()
     )
+    resp = _executar_com_retry(query)
     return bool((resp.data or []) if not getattr(resp, "error", None) else [])
+
+
+def _executar_com_retry(query, tentativas: int = 4):
+    """Executa uma consulta ao Supabase, retentando indisponibilidade 5xx/429.
+
+    Projetos Supabase pausados/hibernando respondem 526 (Cloudflare); uma
+    falha transitória não deve derrubar o episódio inteiro sem nova tentativa.
+    """
+    for tentativa in range(1, tentativas + 1):
+        try:
+            return query.execute()
+        except Exception as exc:  # noqa: BLE001 — PostgREST/HTTP podem variar
+            codigo = str(getattr(exc, "code", "") or "")
+            transiente = not codigo or codigo.startswith("5") or codigo == "429"
+            if not transiente or tentativa == tentativas:
+                raise
+            espera = 5 * 2 ** (tentativa - 1)
+            print(
+                f"[podcast] Supabase indisponível (tentativa {tentativa}/{tentativas}): "
+                f"{str(exc)[:160]} — aguardando {espera}s"
+            )
+            time.sleep(espera)
 
 
 def _carregar_noticias(client, days: int) -> list[dict]:
     desde = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
-    resp = client.table("noticias").select(
+    # Filtra no banco ANTES do limit: as notícias mais recentes nem sempre já
+    # foram sintetizadas (limite diário de tokens da Groq), e buscar 40 linhas
+    # para só depois descartar as sem resumo pode não deixar nenhuma notícia.
+    query = client.table("noticias").select(
         "id, titulo, resumo, categoria, tipo_fonte, publicado_em, url, "
         "contradicao_detectada, politico:politicos(nome)"
-    ).eq("status", "publicado").gte("publicado_em", desde).order(
-        "publicado_em", desc=True
-    ).limit(40).execute()
+    ).eq("status", "publicado").neq("resumo", "").gte(
+        "publicado_em", desde
+    ).order("publicado_em", desc=True).limit(40)
+    resp = _executar_com_retry(query)
     if getattr(resp, "error", None):
         return []
-    # Só usa notícias já sintetizadas, senão o roteiro fica pobre/vazio.
+    # Descarta resumos que sejam apenas espaços em branco.
     return [n for n in (resp.data or []) if (n.get("resumo") or "").strip()]
 
 
@@ -321,7 +351,11 @@ def main(argv=None) -> int:
         with open(args.noticias_json, encoding="utf-8") as fp:
             noticias = json.load(fp)
     elif client:
-        noticias = _carregar_noticias(client, args.days)
+        try:
+            noticias = _carregar_noticias(client, args.days)
+        except Exception as exc:  # noqa: BLE001 — falha de rede/PostgREST
+            print(f"[podcast] falha ao consultar notícias: {str(exc)[:240]}")
+            return 1
     if not noticias:
         print(f"[podcast] nenhuma notícia sintetizada nos últimos {args.days} dias")
         return 1
