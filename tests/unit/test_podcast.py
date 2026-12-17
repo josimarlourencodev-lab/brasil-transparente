@@ -7,6 +7,8 @@ em áudio via edge-tts e o registro na tabela podcast_episodios.
 
 import json
 
+import pytest
+
 import podcast
 from podcast import (
     _gerar_roteiro,
@@ -89,9 +91,11 @@ def test_tts_em_mp3_generico(monkeypatch):
     import types
 
     class FakeCommunicate:
-        def __init__(self, texto, voice=None):
+        def __init__(self, texto, voice=None, max_retries=2, retry_delay=1.0):
             self.texto = texto
             self.voice = voice
+            self.max_retries = max_retries
+            self.retry_delay = retry_delay
 
         async def save(self, path):
             with open(path, "wb") as fp:
@@ -103,6 +107,72 @@ def test_tts_em_mp3_generico(monkeypatch):
 
     dados = _tts_em_mp3("Roteiro de áudio para teste.", voz="pt-BR-FranciscaNeural")
     assert dados == b"AUDIO-MP3-BYTES-TESTE"
+
+
+def test_tts_em_mp3_rejeita_audio_vazio(monkeypatch):
+    import sys
+    import types
+
+    class FakeCommunicate:
+        def __init__(self, texto, voice=None, max_retries=2, retry_delay=1.0):
+            pass
+
+        async def save(self, path):
+            open(path, "wb").close()
+
+    fake_mod = types.ModuleType("edge_tts")
+    fake_mod.Communicate = FakeCommunicate
+    monkeypatch.setitem(sys.modules, "edge_tts", fake_mod)
+
+    with pytest.raises(RuntimeError, match="vazio"):
+        _tts_em_mp3("texto", voz="pt-BR-FranciscaNeural")
+
+
+def test_executar_com_retry_recupera_526(monkeypatch):
+    import podcast as p
+
+    class Erro526(Exception):
+        code = "526"
+
+    class Query:
+        def __init__(self):
+            self.chamadas = 0
+
+        def execute(self):
+            self.chamadas += 1
+            if self.chamadas < 3:
+                raise Erro526("Invalid SSL certificate")
+            return "ok"
+
+    esperas = []
+    monkeypatch.setattr(p.time, "sleep", esperas.append)
+    query = Query()
+
+    assert p._executar_com_retry(query) == "ok"
+    assert query.chamadas == 3
+    assert esperas == [5, 10]
+
+
+def test_executar_com_retry_nao_repete_erro_4xx(monkeypatch):
+    import podcast as p
+
+    class Erro404(Exception):
+        code = "404"
+
+    class Query:
+        def __init__(self):
+            self.chamadas = 0
+
+        def execute(self):
+            self.chamadas += 1
+            raise Erro404("not found")
+
+    monkeypatch.setattr(p.time, "sleep", lambda _s: pytest.fail("não deveria dormir"))
+    query = Query()
+
+    with pytest.raises(Erro404):
+        p._executar_com_retry(query)
+    assert query.chamadas == 1
 
 
 def test_duracao_aprox_proporcional():
@@ -172,6 +242,10 @@ def test_carregar_noticias_passa_filtros(monkeypatch):
             self.steps.append(("eq", a, k))
             return self
 
+        def neq(self, *a, **k):
+            self.steps.append(("neq", a, k))
+            return self
+
         def gte(self, *a, **k):
             self.steps.append(("gte", a, k))
             return self
@@ -197,9 +271,19 @@ def test_carregar_noticias_passa_filtros(monkeypatch):
     out = p._carregar_noticias(client, 7)
     assert [n["id"] for n in out] == [1]
     assert "politico:politicos(nome)" in seq.steps[0][1][0]
-    filtros = {s[1][0]: s[1][1] for s in seq.steps if s[0] in ("eq", "gte")}
+    filtros = {
+        s[1][0]: s[1][1]
+        for s in seq.steps if s[0] in ("eq", "gte", "neq")
+    }
     assert filtros["status"] == "publicado"
     assert "gte" in [s[0] for s in seq.steps]
+
+    # O filtro de resumo precisa vir ANTES do limit, senão as 40 notícias
+    # mais recentes sem síntese esgotam o limite e o podcast não encontra nada.
+    nomes = [s[0] for s in seq.steps]
+    assert "neq" in nomes
+    assert nomes.index("neq") < nomes.index("limit")
+    assert filtros["resumo"] == ""
 
 
 def test_registrar_episodio_usa_rpc_anon():
