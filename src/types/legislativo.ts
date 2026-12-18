@@ -49,7 +49,7 @@ export interface Tema {
 
 export interface AgentePolitico {
   id: string;
-  politico_id?: string | null;
+  politico_id?: number | null;
   casa: Casa;
   cargo: CargoAgente;
   nome: string;
@@ -168,4 +168,39 @@ export interface DistribuicaoTema {
   cargo: CargoAgente;
   uf?: string | null;
   partido_sigla?: string | null;
+}
+
+export interface AutorDestaque {
+  agente_politico_id: string;
+  nome: string;
+  cargo: CargoAgente;
+  casa: Casa;
+  uf?: string | null;
+  partido_sigla?: string | null;
+  qtd_proposicoes: number;
+}
+
+export interface VotacaoResumo {
+  votacao_id: string;
+  casa: Casa;
+  data_hora?: string | null;
+  objeto_votacao?: string | null;
+  resumo?: string | null;
+  aprovada?: boolean | null;
+  sigla?: string | null;
+  qtd_votos: number;
+}
+
+export interface TemaResumo {
+  tema_id: string;
+  tema: string;
+  tema_slug: string;
+  qtd_votos: number;
+  por_voto: Partial<Record<VotoBruto, number>>;
+}
+
+export interface GrupoVotos {
+  rotulo: string;
+  total: number;
+  por_voto: Partial<Record<VotoBruto, number>>;
 }
