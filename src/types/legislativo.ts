@@ -49,7 +49,7 @@ export interface Tema {
 
 export interface AgentePolitico {
   id: string;
-  politico_id?: string | null;
+  politico_id?: number | null;
   casa: Casa;
   cargo: CargoAgente;
   nome: string;
