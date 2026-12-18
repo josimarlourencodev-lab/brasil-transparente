@@ -34,10 +34,10 @@ MAX_VOTACOES_DETALHE = int(os.getenv("LEGISLATIVO_MAX_VOTACOES", "300"))
 
 
 def get_supabase() -> Client:
-    url = os.getenv("SUPABASE_URL")
+    url = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
     if not url or not key:
-        raise SystemExit("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY são obrigatórios")
+        raise SystemExit("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY/SUPABASE_KEY são obrigatórios")
     return create_client(url, key)
 
 

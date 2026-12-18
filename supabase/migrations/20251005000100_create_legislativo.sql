@@ -4,7 +4,7 @@
 create or replace function set_updated_at()
 returns trigger as $$
 begin
-  new.updated_at = now();
+  new.atualizado_em = now();
   return new;
 end;
 $$ language plpgsql;
@@ -46,6 +46,7 @@ create table if not exists agentes_politicos (
   unique (casa, id_legislativo_senado)
 );
 
+drop trigger if exists trg_agentes_politicos_updated_at on agentes_politicos;
 create trigger trg_agentes_politicos_updated_at
   before update on agentes_politicos
   for each row execute function set_updated_at();
@@ -70,6 +71,7 @@ create table if not exists proposicoes (
   unique (casa, tipo, numero, ano)
 );
 
+drop trigger if exists trg_proposicoes_updated_at on proposicoes;
 create trigger trg_proposicoes_updated_at
   before update on proposicoes
   for each row execute function set_updated_at();
@@ -100,6 +102,7 @@ create table if not exists votacoes (
   unique (casa, id_votacao_oficial)
 );
 
+drop trigger if exists trg_votacoes_updated_at on votacoes;
 create trigger trg_votacoes_updated_at
   before update on votacoes
   for each row execute function set_updated_at();
@@ -125,6 +128,7 @@ create table if not exists temas (
   atualizado_em timestamptz not null default now()
 );
 
+drop trigger if exists trg_temas_updated_at on temas;
 create trigger trg_temas_updated_at
   before update on temas
   for each row execute function set_updated_at();
