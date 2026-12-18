@@ -33,6 +33,7 @@ jobs:
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       LEGISLATIVO_DIAS_VOTACOES: ${{ github.event.inputs.janela_dias }}
       LEGISLATIVO_MAX_PROPOSICOES_AUTORES: ${{ github.event.inputs.max_autores }}
       LEGISLATIVO_MAX_VOTACOES: ${{ github.event.inputs.max_votacoes }}
