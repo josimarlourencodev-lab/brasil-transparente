@@ -1,0 +1,208 @@
+name: Dependabot Auto-merge
+
+# Roda depois do CI (workflow_run) para ter token de escrita sem executar
+# código do PR. Só mergeia PRs do dependabot[bot] para main, em atualizações
+# patch/minor e com todos os checks concluídos com sucesso.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  checks: read
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Avaliar e mergear PR do Dependabot
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const sha = run.head_sha;
+            const MARCADOR = '<!-- dependabot-auto-merge -->';
+            const AUTORES = new Set(['dependabot[bot]', 'dependabot-preview[bot]']);
+            const BASES = new Set(['main']);
+            const FALHAS = new Set([
+              'failure',
+              'timed_out',
+              'cancelled',
+              'action_required',
+              'stale',
+              'startup_failure',
+            ]);
+
+            const dormir = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+            async function comentar(pr, corpo) {
+              const comentarios = await github.paginate(
+                github.rest.issues.listComments,
+                { owner, repo, issue_number: pr.number, per_page: 100 }
+              );
+              if (comentarios.some((c) => (c.body || '').includes(MARCADOR))) {
+                return;
+              }
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pr.number,
+                body: `${MARCADOR}\n${corpo}`,
+              });
+            }
+
+            function versao(texto) {
+              const m = String(texto).replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+              if (!m) return null;
+              return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
+            }
+
+            let pr = null;
+            const doEvento = (run.pull_requests || [])[0];
+            if (doEvento) {
+              const resposta = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: doEvento.number,
+              });
+              pr = resposta.data;
+            }
+            if (!pr) {
+              const associados = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner,
+                repo,
+                commit_sha: sha,
+              });
+              pr = associados.data.find(
+                (p) => p.state === 'open' && AUTORES.has(p.user?.login)
+              );
+            }
+
+            if (!pr || pr.state !== 'open') {
+              core.info('Nenhum PR aberto associado a esta execução.');
+              return;
+            }
+            if (!AUTORES.has(pr.user?.login)) {
+              core.info(`Autor ${pr.user?.login} não é o Dependabot; nada a fazer.`);
+              return;
+            }
+            if (!BASES.has(pr.base?.ref)) {
+              core.info(`Base ${pr.base?.ref} não está liberada para auto-merge.`);
+              return;
+            }
+            if (pr.draft) {
+              core.info('PR em rascunho; aguardando revisão humana.');
+              return;
+            }
+
+            const atualizacao = pr.title.match(
+              /from\s+([0-9][0-9A-Za-z.+-]*)\s+to\s+([0-9][0-9A-Za-z.+-]*)/i
+            );
+            const de = atualizacao ? versao(atualizacao[1]) : null;
+            const para = atualizacao ? versao(atualizacao[2]) : null;
+            if (!de || !para) {
+              await comentar(
+                pr,
+                '🤖 **Auto-merge não aplicado**: atualização agrupada ou versão não identificada. Precisa de revisão humana.'
+              );
+              return;
+            }
+
+            const tipo =
+              de.major !== para.major
+                ? 'major'
+                : de.minor !== para.minor
+                  ? 'minor'
+                  : 'patch';
+            if (tipo === 'major') {
+              await comentar(
+                pr,
+                `🤖 **Auto-merge não aplicado**: atualização **major** (${atualizacao[1]} → ${atualizacao[2]}) exige revisão humana.`
+              );
+              return;
+            }
+
+            let checks = [];
+            const doProprioWorkflow = (c) =>
+              (c.details_url || '').includes(`/actions/runs/${context.runId}`);
+            for (let tentativa = 0; tentativa < 6; tentativa += 1) {
+              checks = await github.paginate(github.rest.checks.listForRef, {
+                owner,
+                repo,
+                ref: sha,
+                per_page: 100,
+                filter: 'latest',
+              });
+              checks = checks.filter((c) => !doProprioWorkflow(c));
+              if (!checks.some((c) => c.status !== 'completed')) break;
+              await dormir(10000);
+            }
+
+            const pendentes = checks.filter((c) => c.status !== 'completed');
+            const falhos = checks.filter(
+              (c) => c.status === 'completed' && FALHAS.has(c.conclusion)
+            );
+            if (pendentes.length > 0 || falhos.length > 0) {
+              const nomes = [...pendentes, ...falhos].map((c) => c.name).join(', ');
+              await comentar(
+                pr,
+                `🤖 **Auto-merge não aplicado**: checks pendentes ou com falha (${nomes}).`
+              );
+              return;
+            }
+
+            let atual = pr;
+            for (let tentativa = 0; tentativa < 5; tentativa += 1) {
+              const resposta = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: pr.number,
+              });
+              atual = resposta.data;
+              if (atual.mergeable !== null && atual.mergeable_state !== 'unknown') break;
+              await dormir(3000);
+            }
+            if (
+              !atual.mergeable ||
+              ['behind', 'dirty', 'blocked'].includes(atual.mergeable_state)
+            ) {
+              await comentar(
+                pr,
+                `🤖 **Auto-merge não aplicado**: branch com conflito, desatualizada ou bloqueada (${atual.mergeable_state}).`
+              );
+              return;
+            }
+
+            const resultado = await github.rest.pulls.merge({
+              owner,
+              repo,
+              pull_number: pr.number,
+              merge_method: 'squash',
+              commit_title: `${pr.title} (#${pr.number})`,
+            });
+
+            if (resultado.data.merged) {
+              await comentar(
+                pr,
+                `🤖 **Auto-merge aplicado**: atualização **${tipo}** (${atualizacao[1]} → ${atualizacao[2]}) com todos os checks verdes.`
+              );
+              core.info(`PR #${pr.number} mergeado com sucesso.`);
+            } else {
+              await comentar(
+                pr,
+                `🤖 **Auto-merge não aplicado**: ${resultado.data.message || 'o GitHub recusou o merge'}.`
+              );
+            }
