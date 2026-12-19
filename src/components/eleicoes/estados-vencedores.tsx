@@ -1,5 +1,3 @@
-"use client";
-
 import type { ResultadoPorEstado } from "@/lib/tse";
 
 const CORES = [

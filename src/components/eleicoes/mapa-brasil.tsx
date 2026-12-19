@@ -1,5 +1,3 @@
-"use client";
-
 import { DIMENSOES_MAPA, PATHS_ESTADOS } from "./dados-mapa";
 import type { ResultadoPorEstado } from "@/lib/tse";
 

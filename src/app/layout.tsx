@@ -4,6 +4,8 @@ import { PwaRegister } from "@/components/pwa-register";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { ThemeProvider } from "@/components/theme-provider";
+import { SiteHeaderLeve } from "@/components/lite/site-header-leve";
+import { obterContextoModo } from "@/lib/modo";
 import {
   SITE_DESCRIPTION,
   SITE_KEYWORDS,
@@ -81,18 +83,32 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const { modo, temaEscuro } = await obterContextoModo();
+
+  if (modo === "leve") {
+    return (
+      <html lang="pt-BR" className={temaEscuro ? "dark" : undefined}>
+        <body className={`${inter.variable} ${lora.variable} flex min-h-screen flex-col font-sans antialiased`}>
+          <SiteHeaderLeve />
+          <main className="flex-1">{children}</main>
+          <SiteFooter modo="leve" />
+        </body>
+      </html>
+    );
+  }
+
   return (
     <html lang="pt-BR" suppressHydrationWarning>
       <body className={`${inter.variable} ${lora.variable} flex min-h-screen flex-col font-sans antialiased`}>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <SiteHeader />
           <main className="flex-1">{children}</main>
-          <SiteFooter />
+          <SiteFooter modo="completo" />
         </ThemeProvider>
         <PwaRegister />
       </body>

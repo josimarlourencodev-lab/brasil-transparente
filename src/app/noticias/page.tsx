@@ -4,7 +4,9 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { JsonLd } from "@/components/json-ld";
 import { NoticiasSearch } from "@/components/noticias-search";
+import { NoticiasSearchLeve } from "@/components/lite/noticias-search-leve";
 import { absoluto } from "@/lib/seo";
+import { estaEmModoLeve } from "@/lib/modo";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +55,7 @@ export default async function NoticiasPage({
 }) {
   const { q } = await searchParams;
   const termo = q?.trim() ?? "";
+  const leve = await estaEmModoLeve();
 
   let query = supabase()
     .from("noticias")
@@ -102,9 +105,13 @@ export default async function NoticiasPage({
           Matérias coletadas de fontes oficiais e de oposição, com referências primárias.
         </p>
 
-        <Suspense fallback={null}>
-          <NoticiasSearch />
-        </Suspense>
+        {leve ? (
+          <NoticiasSearchLeve termo={termo} />
+        ) : (
+          <Suspense fallback={null}>
+            <NoticiasSearch />
+          </Suspense>
+        )}
 
         {termo && (
           <p className="mt-3 text-sm text-neutral-dark/60 dark:text-neutral-400">

@@ -1,7 +1,11 @@
 import Link from "next/link";
 import GitHubIcon from "@mui/icons-material/GitHub";
 
-export function SiteFooter() {
+export function SiteFooter({
+  modo = "completo",
+}: {
+  modo?: "completo" | "leve";
+}) {
   return (
     <footer className="mt-auto border-t border-neutral-dark/10 bg-neutral-dark dark:border-white/10">
       <div className="container-page flex flex-col gap-6 py-10 text-sm text-neutral.DEFAULT sm:flex-row sm:items-start sm:justify-between">
@@ -95,9 +99,26 @@ export function SiteFooter() {
       </div>
 
       <div className="border-t border-white/10">
-        <div className="container-page flex flex-col items-center gap-1 py-5 text-xs text-white/50 sm:flex-row sm:justify-between">
+        <div className="container-page flex flex-col items-center gap-2 py-5 text-xs text-white/50 sm:flex-row sm:justify-between">
           <p>Dados coletados de fontes públicas. Verifique sempre as referências.</p>
-          <p>© 2026 Brasil Transparente.</p>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+            {modo === "leve" ? (
+              <a
+                href="/api/modo?modo=completo"
+                className="text-white/70 underline underline-offset-4 hover:text-white"
+              >
+                Ativar versão completa
+              </a>
+            ) : (
+              <a
+                href="/api/modo?modo=leve"
+                className="text-white/70 underline underline-offset-4 hover:text-white"
+              >
+                Versão leve (sem JavaScript)
+              </a>
+            )}
+            <p>© 2026 Brasil Transparente.</p>
+          </div>
         </div>
       </div>
     </footer>
