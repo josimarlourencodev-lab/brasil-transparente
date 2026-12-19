@@ -20,6 +20,12 @@ import { BarraVotos } from "@/components/eleicoes/barra-votos";
 import { LinhaApuracao } from "@/components/eleicoes/linha-apuracao";
 import { EstadosVencedores } from "@/components/eleicoes/estados-vencedores";
 import { MapaBrasil } from "@/components/eleicoes/mapa-brasil";
+import {
+  BarraVotosLeve,
+  DonutVotosLeve,
+  LinhaApuracaoLeve,
+} from "@/components/lite/eleicoes-leve";
+import { estaEmModoLeve } from "@/lib/modo";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +61,7 @@ function formatarData(geradoEm: string | null): string {
 }
 
 export default async function EleicoesPage() {
+  const leve = await estaEmModoLeve();
   let resultado: Awaited<ReturnType<typeof consultarResultadoPresidencial>> =
     null;
   let estados: Awaited<ReturnType<typeof consultarResultadosPorEstado>> = null;
@@ -78,6 +85,9 @@ export default async function EleicoesPage() {
 
   return (
     <div className="min-h-screen">
+      {leve && resultado && !resultado.totalizacao_finalizada && (
+        <meta httpEquiv="refresh" content="60" />
+      )}
       {resultado && (
         <JsonLd
           data={{
@@ -230,7 +240,11 @@ export default async function EleicoesPage() {
                   </h2>
                 </div>
                 <div className="mt-6">
-                  <DonutVotos votos={resultado.votos} />
+                  {leve ? (
+                    <DonutVotosLeve votos={resultado.votos} />
+                  ) : (
+                    <DonutVotos votos={resultado.votos} />
+                  )}
                 </div>
               </div>
 
@@ -245,12 +259,22 @@ export default async function EleicoesPage() {
                   </h2>
                 </div>
                 <div className="mt-2">
-                  <LinhaApuracao
-                    inicial={{
-                      pct: resultado.secao.pct,
-                      gerado_em: resultado.gerado_em,
-                    }}
-                  />
+                  {leve ? (
+                    <LinhaApuracaoLeve
+                      inicial={{
+                        pct: resultado.secao.pct,
+                        gerado_em: resultado.gerado_em,
+                      }}
+                      atualizacaoAutomatica={!resultado.totalizacao_finalizada}
+                    />
+                  ) : (
+                    <LinhaApuracao
+                      inicial={{
+                        pct: resultado.secao.pct,
+                        gerado_em: resultado.gerado_em,
+                      }}
+                    />
+                  )}
                 </div>
               </div>
             </div>
@@ -265,7 +289,11 @@ export default async function EleicoesPage() {
                   </h2>
                 </div>
                 <div className="mt-6">
-                  <BarraVotos candidatos={candidatos} />
+                  {leve ? (
+                    <BarraVotosLeve candidatos={candidatos} />
+                  ) : (
+                    <BarraVotos candidatos={candidatos} />
+                  )}
                 </div>
               </div>
             )}

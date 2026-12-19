@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { PitchGallery } from "@/components/pitch-gallery";
+import { PitchGalleryLeve } from "@/components/lite/pitch-gallery-leve";
 import { JsonLd } from "@/components/json-ld";
 import { absoluto } from "@/lib/seo";
+import { estaEmModoLeve } from "@/lib/modo";
 
 export const metadata: Metadata = {
   title: "Pitch — O Brasil Transparente",
@@ -10,7 +12,9 @@ export const metadata: Metadata = {
   alternates: { canonical: "/pitch" },
 };
 
-export default function PitchPage() {
+export default async function PitchPage() {
+  const leve = await estaEmModoLeve();
+
   return (
     <>
       <JsonLd
@@ -24,7 +28,7 @@ export default function PitchPage() {
           about: "monitoramento político neutro e verificável",
         }}
       />
-      <PitchGallery />
+      {leve ? <PitchGalleryLeve /> : <PitchGallery />}
     </>
   );
 }
