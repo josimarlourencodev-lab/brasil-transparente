@@ -19,10 +19,10 @@ DATA_TEMAS = ROOT / "data" / "temas.json"
 
 
 def get_supabase() -> Client:
-    url = os.getenv("SUPABASE_URL")
-    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    url = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
     if not url or not key:
-        raise SystemExit("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY são obrigatórios")
+        raise SystemExit("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY/SUPABASE_KEY são obrigatórios")
     return create_client(url, key)
 
 
@@ -39,31 +39,59 @@ def contem(texto_norm: str, termos: List[str]) -> bool:
     return any(re.search(rf"\b{re.escape(normalizar(t))}\b", texto_norm) for t in termos if t)
 
 
+def buscar_todas(sb: Client, tabela: str, colunas: str) -> List[Dict]:
+    """Lê todas as linhas em lotes (o PostgREST limita o tamanho por resposta)."""
+    linhas: List[Dict] = []
+    inicio = 0
+    while True:
+        lote = (
+            sb.table(tabela)
+            .select(colunas)
+            .range(inicio, inicio + 999)
+            .execute()
+            .data
+            or []
+        )
+        linhas.extend(lote)
+        if len(lote) < 1000:
+            return linhas
+        inicio += 1000
+
+
 def main() -> None:
     sb = get_supabase()
     temas = json.loads(DATA_TEMAS.read_text(encoding="utf-8"))["temas"]
     ativos = {t["slug"]: t for t in temas if t.get("ativo", True)}
+    tema_ids: Dict[str, str] = {}
+    for slug in ativos:
+        r = sb.table("temas").select("id").eq("slug", slug).limit(1).execute()
+        if r.data:
+            tema_ids[slug] = r.data[0]["id"]
 
-    props = sb.table("proposicoes").select("id,ementa,ementa_detalhada").execute().data or []
+    props = buscar_todas(sb, "proposicoes", "id,ementa,ementa_detalhada")
     pares_prop = 0
     for p in props:
         texto = normalizar(f"{p.get('ementa') or ''} {p.get('ementa_detalhada') or ''}")
         for slug, t in ativos.items():
+            tema_id = tema_ids.get(slug)
+            if not tema_id:
+                continue
             if contem(texto, t.get("palavras_chave", [])):
-                tema_id = sb.table("temas").select("id").eq("slug", slug).limit(1).execute().data[0]["id"]
                 sb.table("proposicao_temas").upsert(
                     {"proposicao_id": p["id"], "tema_id": tema_id},
                     on_conflict="proposicao_id,tema_id",
                 ).execute()
                 pares_prop += 1
 
-    vots = sb.table("votacoes").select("id,objeto_votacao,resumo").execute().data or []
+    vots = buscar_todas(sb, "votacoes", "id,objeto_votacao,resumo")
     pares_vot = 0
     for v in vots:
         texto = normalizar(f"{v.get('objeto_votacao') or ''} {v.get('resumo') or ''}")
         for slug, t in ativos.items():
+            tema_id = tema_ids.get(slug)
+            if not tema_id:
+                continue
             if contem(texto, t.get("palavras_chave", [])):
-                tema_id = sb.table("temas").select("id").eq("slug", slug).limit(1).execute().data[0]["id"]
                 sb.table("votacao_temas").upsert(
                     {"votacao_id": v["id"], "tema_id": tema_id},
                     on_conflict="votacao_id,tema_id",

@@ -4,7 +4,7 @@
 create or replace function set_updated_at()
 returns trigger as $$
 begin
-  new.updated_at = now();
+  new.atualizado_em = now();
   return new;
 end;
 $$ language plpgsql;
@@ -26,7 +26,7 @@ create table if not exists ufs (
 
 create table if not exists agentes_politicos (
   id uuid primary key default gen_random_uuid(),
-  politico_id uuid unique references politicos(id) on delete set null,
+  politico_id bigint unique references politicos(id) on delete set null,
   casa text not null check (casa in ('camara','senado','executivo')),
   cargo text not null check (cargo in ('deputado_federal','senador','governador','presidente','presidenciavel')),
   nome text not null,
@@ -46,6 +46,7 @@ create table if not exists agentes_politicos (
   unique (casa, id_legislativo_senado)
 );
 
+drop trigger if exists trg_agentes_politicos_updated_at on agentes_politicos;
 create trigger trg_agentes_politicos_updated_at
   before update on agentes_politicos
   for each row execute function set_updated_at();
@@ -70,6 +71,7 @@ create table if not exists proposicoes (
   unique (casa, tipo, numero, ano)
 );
 
+drop trigger if exists trg_proposicoes_updated_at on proposicoes;
 create trigger trg_proposicoes_updated_at
   before update on proposicoes
   for each row execute function set_updated_at();
@@ -100,6 +102,7 @@ create table if not exists votacoes (
   unique (casa, id_votacao_oficial)
 );
 
+drop trigger if exists trg_votacoes_updated_at on votacoes;
 create trigger trg_votacoes_updated_at
   before update on votacoes
   for each row execute function set_updated_at();
@@ -125,6 +128,7 @@ create table if not exists temas (
   atualizado_em timestamptz not null default now()
 );
 
+drop trigger if exists trg_temas_updated_at on temas;
 create trigger trg_temas_updated_at
   before update on temas
   for each row execute function set_updated_at();
@@ -168,7 +172,7 @@ create or replace view vw_autoria_agente as
 select
   ap.id as agente_politico_id, ap.nome, ap.cargo, ap.casa, ap.uf,
   par.sigla as partido_sigla,
-  p.sigla, p.tipo, p.numero, p.ano, p.ementa, pa.papel, p.situacao, p.url_oficial, p.data_apresentacao
+  p.id as proposicao_id, p.sigla, p.tipo, p.numero, p.ano, p.ementa, pa.papel, p.situacao, p.url_oficial, p.data_apresentacao
 from proposicao_autores pa
 join proposicoes p on p.id = pa.proposicao_id
 join agentes_politicos ap on ap.id = pa.agente_politico_id
@@ -180,7 +184,7 @@ select
   ap.id as agente_politico_id, ap.cargo, ap.casa, ap.uf, par.sigla as partido_sigla,
   v.id as votacao_id, v.casa as votacao_casa, v.data_hora, v.objeto_votacao, v.resumo, v.aprovada,
   vp.voto, vp.voto_original,
-  p.sigla, p.tipo, p.numero, p.ano, p.url_oficial
+  p.id as proposicao_id, p.sigla, p.tipo, p.numero, p.ano, p.url_oficial
 from votos_parlamentares vp
 join votacoes v on v.id = vp.votacao_id
 left join proposicoes p on p.id = v.proposicao_id

@@ -12,7 +12,7 @@ Princípios:
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,13 +28,16 @@ SENADO_BASE = "https://legis.senado.leg.br/dadosabertos"
 
 HTTP_HEADERS = {"User-Agent": "BrasilTransparente/ingest-legislativo"}
 REQUEST_INTERVAL = 0.3
+MAX_PROPOSICOES_AUTORES = int(os.getenv("LEGISLATIVO_MAX_PROPOSICOES_AUTORES", "1000"))
+DIAS_VOTACOES = int(os.getenv("LEGISLATIVO_DIAS_VOTACOES", "90"))
+MAX_VOTACOES_DETALHE = int(os.getenv("LEGISLATIVO_MAX_VOTACOES", "300"))
 
 
 def get_supabase() -> Client:
-    url = os.getenv("SUPABASE_URL")
+    url = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
     if not url or not key:
-        raise SystemExit("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY são obrigatórios")
+        raise SystemExit("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY/SUPABASE_KEY são obrigatórios")
     return create_client(url, key)
 
 
@@ -172,7 +175,7 @@ def ingestar_camara_deputados(sb: Client) -> int:
                 total += 1
             except Exception:
                 continue
-            time.sleep(REQUEST_INTERVAL)
+        time.sleep(REQUEST_INTERVAL)
         links = dados.get("links", [])
         if not any(l.get("rel") == "next" for l in links):
             break
@@ -221,7 +224,7 @@ def ingestar_camara_proposicoes(sb: Client, anos: Optional[List[int]] = None) ->
                         total += 1
                     except Exception:
                         continue
-                    time.sleep(REQUEST_INTERVAL)
+                time.sleep(REQUEST_INTERVAL)
                 links = dados.get("links", [])
                 if not any(l.get("rel") == "next" for l in links):
                     break
@@ -232,7 +235,14 @@ def ingestar_camara_proposicoes(sb: Client, anos: Optional[List[int]] = None) ->
 def ingestar_camara_autores(sb: Client) -> int:
     total = 0
     try:
-        props = sb.table("proposicoes").select("id,uri_dados_abertos,casa").eq("casa", "camara").limit(2000).execute()
+        props = (
+            sb.table("proposicoes")
+            .select("id,uri_dados_abertos,casa")
+            .eq("casa", "camara")
+            .order("data_apresentacao", desc=True)
+            .limit(MAX_PROPOSICOES_AUTORES)
+            .execute()
+        )
     except Exception:
         props = type("R", (), {"data": []})()
     for pr in props.data or []:
@@ -240,6 +250,7 @@ def ingestar_camara_autores(sb: Client) -> int:
         if not uri:
             continue
         dados = http_get(f"{uri}/autores")
+        time.sleep(REQUEST_INTERVAL)
         if not dados or not dados.get("dados"):
             continue
         for au in dados["dados"]:
@@ -264,7 +275,6 @@ def ingestar_camara_autores(sb: Client) -> int:
                 total += 1
             except Exception:
                 continue
-        time.sleep(REQUEST_INTERVAL)
     return total
 
 
@@ -272,8 +282,17 @@ def ingestar_camara_votacoes(sb: Client) -> int:
     total_v = 0
     total_vp = 0
     pagina = 1
+    hoje = datetime.now().date()
+    params_base: Dict[str, Any] = {
+        "itens": 100,
+        "ordem": "DESC",
+        "ordenarPor": "dataHoraRegistro",
+    }
+    if DIAS_VOTACOES > 0:
+        params_base["dataInicio"] = (hoje - timedelta(days=DIAS_VOTACOES)).isoformat()
+        params_base["dataFim"] = hoje.isoformat()
     while True:
-        dados = http_get(f"{CAMARA_BASE}/votacoes", {"pagina": pagina, "itens": 100, "ordem": "DESC", "ordenarPor": "dataHoraRegistro"})
+        dados = http_get(f"{CAMARA_BASE}/votacoes", {**params_base, "pagina": pagina})
         if not dados or not dados.get("dados"):
             break
         for v in dados["dados"]:
@@ -299,19 +318,27 @@ def ingestar_camara_votacoes(sb: Client) -> int:
                 total_v += 1
             except Exception:
                 continue
-            time.sleep(REQUEST_INTERVAL)
+        time.sleep(REQUEST_INTERVAL)
         links = dados.get("links", [])
         if not any(l.get("rel") == "next" for l in links):
             break
         pagina += 1
 
     try:
-        votacoes = sb.table("votacoes").select("id,id_votacao_oficial,casa").eq("casa", "camara").order("criado_em", desc=True).limit(500).execute()
+        votacoes = (
+            sb.table("votacoes")
+            .select("id,id_votacao_oficial,casa")
+            .eq("casa", "camara")
+            .order("criado_em", desc=True)
+            .limit(MAX_VOTACOES_DETALHE)
+            .execute()
+        )
     except Exception:
         votacoes = type("R", (), {"data": []})()
     for vt in votacoes.data or []:
         vid = vt.get("id_votacao_oficial")
         dv = http_get(f"{CAMARA_BASE}/votacoes/{vid}/votos")
+        time.sleep(REQUEST_INTERVAL)
         if not dv or not dv.get("dados"):
             continue
         for voto in dv["dados"]:
@@ -336,7 +363,6 @@ def ingestar_camara_votacoes(sb: Client) -> int:
                 total_vp += 1
             except Exception:
                 continue
-        time.sleep(REQUEST_INTERVAL)
     return total_v + total_vp
 
 
@@ -345,6 +371,7 @@ def ingestar_senado_senadores(sb: Client) -> int:
     pagina = 1
     while True:
         dados = http_get(f"{SENADO_BASE}/senador/lista/atual.json")
+        time.sleep(REQUEST_INTERVAL)
         if not dados:
             break
         lista = dados.get("ListaParlamentarAtual", {}).get("Parlamentares", {}).get("Parlamentar") or []
@@ -376,7 +403,6 @@ def ingestar_senado_senadores(sb: Client) -> int:
                 total += 1
             except Exception:
                 continue
-            time.sleep(REQUEST_INTERVAL)
         break
     return total
 
@@ -393,11 +419,25 @@ def ingestar_seeds_executivo(sb: Client) -> int:
         try:
             for item in carregar_json(caminho).get(chave, []):
                 uf = (item.get("uf") or "BR").upper() or None
+                nome = item.get("nome") or item.get("nome_eleitoral")
+                if not nome:
+                    continue
+                existente = (
+                    sb.table("agentes_politicos")
+                    .select("id")
+                    .eq("casa", "executivo")
+                    .eq("cargo", cargo)
+                    .eq("nome", nome)
+                    .limit(1)
+                    .execute()
+                )
+                if existente.data:
+                    continue
                 sb.table("agentes_politicos").insert(
                     {
                         "casa": "executivo",
                         "cargo": cargo,
-                        "nome": item.get("nome") or item.get("nome_eleitoral"),
+                        "nome": nome,
                         "nome_eleitoral": item.get("nome_eleitoral"),
                         "partido_id": id_partido(sb, item.get("partido")),
                         "uf": uf,
