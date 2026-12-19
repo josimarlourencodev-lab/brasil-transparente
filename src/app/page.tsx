@@ -1,8 +1,12 @@
 import { HomeContent } from "@/components/home-content";
+import { HomeContentLeve } from "@/components/lite/home-content-leve";
 import { JsonLd } from "@/components/json-ld";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { estaEmModoLeve } from "@/lib/modo";
 
-export default function HomePage() {
+export default async function HomePage() {
+  const leve = await estaEmModoLeve();
+
   return (
     <>
       <JsonLd
@@ -41,7 +45,7 @@ export default function HomePage() {
         }}
       />
       <div className="h-full">
-        <HomeContent />
+        {leve ? <HomeContentLeve /> : <HomeContent />}
       </div>
     </>
   );

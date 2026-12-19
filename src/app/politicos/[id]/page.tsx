@@ -12,6 +12,8 @@ import {
 import { SITE_URL, absoluto } from "@/lib/seo";
 import { buscarAtividadeDoPolitico } from "@/lib/legislativo-data";
 import { LegislacaoPolitico } from "./_components/legislacao-politico";
+import { LegislacaoPoliticoLeve } from "@/components/lite/legislacao-politico-leve";
+import { estaEmModoLeve } from "@/lib/modo";
 
 export const dynamic = "force-dynamic";
 
@@ -138,6 +140,7 @@ export default async function PoliticoDetailPage({ params }: Props) {
 
   const { politico, noticias, ficha } = perfil;
   const { autorias, votacoes } = await buscarAtividadeDoPolitico(id);
+  const leve = await estaEmModoLeve();
   const urlPagina = absoluto(`/politicos/${id}`);
 
   return (
@@ -283,7 +286,11 @@ export default async function PoliticoDetailPage({ params }: Props) {
           </>
         )}
 
-        <LegislacaoPolitico autorias={autorias} votacoes={votacoes} />
+        {leve ? (
+          <LegislacaoPoliticoLeve autorias={autorias} votacoes={votacoes} />
+        ) : (
+          <LegislacaoPolitico autorias={autorias} votacoes={votacoes} />
+        )}
 
         <h2 className="prose-title mt-10">
           Notícias relacionadas
